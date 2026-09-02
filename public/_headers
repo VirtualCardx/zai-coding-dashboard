@@ -1,0 +1,9 @@
+# Cache-control for static assets during active development.
+# `no-cache` still allows the browser to cache but ALWAYS revalidates with the
+# server (304 if unchanged), so new deploys are picked up immediately without
+# users needing a hard refresh. Remove this for production once stable, or
+# switch to long max-age + content-hash filenames.
+/*.js
+  Cache-Control: public, no-cache
+/*.css
+  Cache-Control: public, no-cache

@@ -1,0 +1,20 @@
+name = "zai-coding-dashboard"
+compatibility_date = "2024-11-01"
+pages_build_output_dir = "public"
+
+# Optional: set a custom Cloudflare account id
+# account_id = "your-account-id"
+
+# Variables (non-secret) can go here. Put secrets in `.dev.vars` (local)
+# or via `wrangler pages secret put NAME` (production).
+[vars]
+# ZAI_BASE_URL is optional. Defaults to https://api.z.ai (used by the legacy /api/quota env mode)
+# ZAI_BASE_URL = "https://api.z.ai"
+
+# D1 database for storing (encrypted) z.ai keys.
+# After `wrangler d1 create zai-dashboard`, paste the printed database_id here.
+# Local dev (`--local`) does NOT require a real id — it uses a local sqlite file.
+[[d1_databases]]
+binding = "DB"
+database_name = "zai-dashboard"
+database_id = "73e30a24-26c3-4837-bb7b-1e9f87ababfa"

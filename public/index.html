@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>z.ai Coding Plan Monitor</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📊</text></svg>" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">📊</span>
+      <div>
+        <h1>z.ai Coding Plan</h1>
+        <p class="subtitle">多账号用量与重置时间监控</p>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="last-updated" class="last-updated" title="最后更新时间">—</span>
+      <span id="refresh-state" class="refresh-state"></span>
+      <button id="refresh-btn" class="btn" title="立即刷新">↻ 刷新</button>
+      <button id="auto-btn" class="btn btn-toggle" title="切换自动刷新">⏸ 自动</button>
+      <button id="manage-btn" class="btn" title="管理 z.ai key">⚙ 管理 Key</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Banner: shown before password is entered / when not configured -->
+    <div id="banner" class="banner hidden"></div>
+
+    <!-- Per-key dashboard groups -->
+    <section id="dashboard" class="dashboard" aria-label="配额看板">
+      <div class="empty-hint">
+        <p>暂无 key。点击右上角 <b>⚙ 管理 Key</b> 添加你的 z.ai token 开始监控。</p>
+      </div>
+    </section>
+
+    <!-- Raw payload (collapsed) for debugging unknown field shapes -->
+    <details class="raw-details">
+      <summary>原始响应（调试用）</summary>
+      <pre id="raw-output">尚无数据</pre>
+    </details>
+  </main>
+
+  <!-- Key management modal -->
+  <div id="manage-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="manage-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="manage-title">管理 z.ai Key</h2>
+        <button class="btn-icon" data-close-manage title="关闭">✕</button>
+      </div>
+      <p class="muted">所有 token 经 AES-GCM 加密后存入数据库，明文绝不返回前端。删除后不可恢复。</p>
+
+      <!-- Add form -->
+      <form id="add-key-form" class="add-form">
+        <div class="field">
+          <label for="k-name">名称</label>
+          <input id="k-name" type="text" placeholder="例如：主号 / 同事A" autocomplete="off" required />
+        </div>
+        <div class="field field-wide">
+          <label for="k-token">z.ai Token</label>
+          <input id="k-token" type="password" placeholder="即 ANTHROPIC_AUTH_TOKEN 的值" autocomplete="off" required />
+        </div>
+        <div class="field field-wide">
+          <label for="k-baseurl">Base URL（可选）</label>
+          <input id="k-baseurl" type="text" placeholder="默认 https://api.z.ai" autocomplete="off" />
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">＋ 添加</button>
+          <span id="add-key-error" class="error-text"></span>
+        </div>
+      </form>
+
+      <div class="divider"></div>
+
+      <!-- Key list -->
+      <div id="key-list" class="key-list">
+        <p class="muted">加载中…</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Access password modal -->
+  <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="modal-card">
+      <h2 id="auth-title">需要访问密码</h2>
+      <p class="muted">此仪表板受密码保护，请输入访问密码。</p>
+      <input id="auth-input" type="password" placeholder="访问密码" autocomplete="current-password" />
+      <div class="modal-actions">
+        <button id="auth-submit" class="btn btn-primary">进入</button>
+      </div>
+      <p id="auth-error" class="error-text hidden"></p>
+    </div>
+  </div>
+
+  <!-- Generic dialog (replaces native prompt/confirm) -->
+  <div id="dialog-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="dialog-title">提示</h2>
+        <button class="btn-icon" id="dialog-close" title="取消">✕</button>
+      </div>
+      <p id="dialog-message" class="muted hidden"></p>
+      <div class="field" id="dialog-field-wrap" style="margin-top:8px">
+        <label id="dialog-label" for="dialog-input">输入</label>
+        <input id="dialog-input" type="text" autocomplete="off" />
+      </div>
+      <p id="dialog-error" class="error-text hidden"></p>
+      <div class="modal-actions" style="margin-top:16px">
+        <button class="btn" id="dialog-cancel">取消</button>
+        <button class="btn btn-primary" id="dialog-confirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Chart.js for the usage trend chart. Optional: if it fails to load,
+       app.js detects the absence of window.Chart and skips the chart gracefully. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>

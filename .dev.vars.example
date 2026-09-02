@@ -1,0 +1,19 @@
+# Copy this file to `.dev.vars` and fill in real values for local dev.
+# `.dev.vars` is gitignored — never commit real tokens.
+
+# ---- Multi-key mode (D1) — the primary mode ----
+# REQUIRED: a 32-byte key, base64-encoded, used to AES-GCM encrypt keys in D1.
+# Generate one with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+ENCRYPTION_KEY="REPLACE_WITH_32BYTE_BASE64_KEY"
+
+# REQUIRED when storing keys in D1: the access password that protects all
+# key-management endpoints and the dashboard. Without it, D1 features refuse
+# to work. Send it from the browser via header `x-access-password`.
+ACCESS_PASSWORD="choose-a-strong-password"
+
+# ---- Legacy single-token mode (optional) ----
+# Only used by the original /api/quota & /api/usage endpoints (env mode).
+# The multi-key dashboard uses /api/dashboard instead.
+# ZAI_AUTH_TOKEN="your-zai-token-here"
+# ZAI_BASE_URL="https://api.z.ai"
