@@ -107,13 +107,11 @@
     authSubmit.disabled = true;
     authSubmit.textContent = '验证中…';
     try {
-      const { ok, data } = await apiFetch('/api/dashboard?hours=24');
+      // Verify against the keys/direct endpoint (password-gated, lightweight).
+      const { ok, data } = await apiFetch('/api/keys/direct');
       if (!ok) throw new Error(data.error || '验证失败');
       hideAuthModal();
-      writeCache(data);
-      renderDashboard(data);
-      lastUpdated.textContent = '更新于 ' + fmtTime(data.fetchedAt);
-      rawOutput.textContent = JSON.stringify(data, null, 2);
+      await refresh(); // unified chain: direct z.ai → backend fallback
     } catch (err) {
       // Verification failed → revert to the previously stored password (if any)
       // so a bad password isn't silently persisted.
@@ -345,7 +343,7 @@
             <div class="table-wrap"><table><thead><tr><th>模型</th><th class="num">Token</th></tr></thead>${renderModelTable(k.usage.modelUsage)}</table></div>
           </div>
           <div class="panel">
-            <div class="panel-head"><h3>工具 / MCP</h3><span class="range-label">近 ${data_hoursLabel(k.usage.range)}h</span></div>
+            <div class="panel-head"><h3>工具 / MCP</h3><span class="range-label">本月</span></div>
             <div class="table-wrap"><table><thead><tr><th>工具</th><th class="num">调用</th></tr></thead>${renderToolTable(k.usage.toolUsage)}</table></div>
           </div>
         </div>
@@ -486,7 +484,11 @@
    *  only token). The aggregate call count goes into the totals footer. */
   function renderModelTable(data) {
     const { rows, totals } = extractModelRows(data);
-    if (!rows.length) return '<tbody><tr class="empty-row"><td colspan="2">暂无数据</td></tr></tbody>';
+    if (!rows.length) {
+      const failed = !data || data.error;
+      const msg = failed ? `查询失败：${escapeHtml(String(data && data.error).slice(0, 80))}` : '该时段无模型调用';
+      return `<tbody><tr class="empty-row"><td colspan="2">${msg}</td></tr></tbody>`;
+    }
     const body = rows.map((r) => {
       const tokens = r.tokens != null ? fmtNum(r.tokens) : '—';
       return `<tr><td>${escapeHtml(r.name)}</td><td class="num">${escapeHtml(tokens)}</td></tr>`;
@@ -503,7 +505,11 @@
   /** Render a tool-usage table body + optional totals footer. */
   function renderToolTable(data) {
     const { rows, totals } = extractToolRows(data);
-    if (!rows.length) return '<tbody><tr class="empty-row"><td colspan="2">暂无数据</td></tr></tbody>';
+    if (!rows.length) {
+      const failed = !data || data.error;
+      const msg = failed ? `查询失败：${escapeHtml(String(data && data.error).slice(0, 80))}` : '该时段无 MCP 调用';
+      return `<tbody><tr class="empty-row"><td colspan="2">${msg}</td></tr></tbody>`;
+    }
     const body = rows.map((r) => {
       const calls = r.calls != null ? fmtNum(r.calls) : '—';
       return `<tr><td>${escapeHtml(r.name)}</td><td class="num">${escapeHtml(calls)}</td></tr>`;
@@ -551,6 +557,151 @@
       </div>`;
   }
 
+  // ---------- Direct mode: browser queries z.ai itself ----------
+  // The browser's real UA/TLS fingerprint passes z.ai's WAF, which 405s the
+  // same requests made from Cloudflare Workers. Flow:
+  //   1. GET /api/keys/direct  (password-gated) → decrypted tokens
+  //   2. Browser fetches z.ai quota/model/tool usage per key directly
+  //   3. If CORS/network blocks everything → fall back to /api/dashboard
+  // Tokens NEVER hit the rendered dashboard — only z.ai API calls.
+
+  function zaiRangeLastHours(hours) {
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 3600 * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    const fmt = (d) =>
+      `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+      `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    return { startTime: fmt(start), endTime: fmt(end) };
+  }
+
+  /** Month-to-date range (1st of current month 00:00:00 → now). MCP quota
+   *  resets monthly, so the tool-usage detail table must match that window. */
+  function zaiRangeMonthToDate() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const p = (n) => String(n).padStart(2, '0');
+    const fmt = (d) =>
+      `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+      `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    return { startTime: fmt(start), endTime: fmt(now) };
+  }
+
+  async function zaiCall(baseUrl, token, path, query, label) {
+    const url = new URL(baseUrl);
+    url.pathname = path;
+    if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+    let res;
+    try {
+      res = await fetch(url.toString(), {
+        headers: { Authorization: token, 'Content-Type': 'application/json' },
+      });
+    } catch {
+      // CORS / network failure — normalize shape.
+      const err = new Error(`[${label}] blocked (CORS or network)`);
+      err.status = 0;
+      throw err;
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      const err = new Error(`[${label}] HTTP ${res.status}: ${text.slice(0, 120)}`);
+      err.status = res.status;
+      throw err;
+    }
+    try {
+      const json = JSON.parse(text);
+      return json.data !== undefined ? json.data : json;
+    } catch {
+      return { _raw: text };
+    }
+  }
+
+  /** Mirror of backend pickReset(): z.ai uses `nextResetTime` (epoch ms). */
+  function pickReset(item) {
+    const candidates = ['nextResetTime', 'resetAt', 'resetTime', 'reset_at', 'resetTimestamp', 'expiresAt', 'windowEnd'];
+    for (const key of candidates) if (item && item[key] != null) return item[key];
+    const nested = (item && (item.window || item.limit || item.period)) || {};
+    for (const key of candidates) if (nested[key] != null) return nested[key];
+    return null;
+  }
+
+  function normalizeQuotaLimits(limits) {
+    return (limits || []).map((item) => {
+      const type = item.type || item.limitType || '';
+      if (type === 'TOKENS_LIMIT') {
+        return { type, label: 'Token usage (5 Hour)', percentage: item.percentage, resetAt: pickReset(item), raw: item };
+      }
+      if (type === 'TIME_LIMIT') {
+        return {
+          type, label: 'MCP usage (1 Month)', percentage: item.percentage,
+          currentValue: item.currentValue, total: item.usage,
+          usageDetails: item.usageDetails, resetAt: pickReset(item), raw: item,
+        };
+      }
+      return { type: type || 'UNKNOWN', label: type || 'Unknown limit', ...item };
+    });
+  }
+
+  /** Query one key's three z.ai endpoints; shape matches backend fetchAllFor.
+   *  model-usage → last `hours`; tool-usage → month-to-date (monthly quota). */
+  async function fetchKeyUsageDirect(key, hours) {
+    const range = zaiRangeLastHours(hours);
+    const monthRange = zaiRangeMonthToDate();
+    const safe = (p) =>
+      p.then(
+        (data) => ({ ok: true, data }),
+        (err) => ({ ok: false, error: err.message, status: err.status || null })
+      );
+    const [quota, modelUsage, toolUsage] = await Promise.all([
+      safe(zaiCall(key.baseUrl, key.token, '/api/monitor/usage/quota/limit', null, 'Quota limit')
+        .then((d) => ({
+          limits: normalizeQuotaLimits(d && d.limits ? d.limits : Array.isArray(d) ? d : []),
+          raw: d,
+        }))),
+      safe(zaiCall(key.baseUrl, key.token, '/api/monitor/usage/model-usage',
+        { startTime: range.startTime, endTime: range.endTime }, 'Model usage')),
+      safe(zaiCall(key.baseUrl, key.token, '/api/monitor/usage/tool-usage',
+        { startTime: monthRange.startTime, endTime: monthRange.endTime }, 'Tool usage')),
+    ]);
+    return {
+      range: { startTime: range.startTime, endTime: range.endTime, hours },
+      quota: quota.ok ? quota.data : { error: quota.error, status: quota.status },
+      modelUsage: modelUsage.ok ? modelUsage.data : { error: modelUsage.error, status: modelUsage.status },
+      toolUsage: toolUsage.ok ? toolUsage.data : { error: toolUsage.error, status: toolUsage.status },
+    };
+  }
+
+  /**
+   * Build the full dashboard payload from the browser.
+   * Returns null when direct mode is impossible/pointless (no keys, decrypt
+   * failures only); THROWS when keys exist but every z.ai call failed — the
+   * caller treats that as "fall back to backend".
+   */
+  async function fetchDashboardDirect(hours = 24) {
+    const { ok, data: kd } = await apiFetch('/api/keys/direct');
+    if (!ok) throw new Error(kd.error || 'keys/direct failed');
+    const keys = kd.keys || [];
+    if (!keys.length) return { keys: [], hours, fetchedAt: new Date().toISOString() };
+
+    const results = await Promise.all(
+      keys.map(async (k) => {
+        if (!k.token) {
+          return { id: k.id, name: k.name, baseUrl: k.baseUrl, createdAt: null, error: k.error || 'no token', usage: null };
+        }
+        try {
+          const usage = await fetchKeyUsageDirect(k, hours);
+          return { id: k.id, name: k.name, baseUrl: k.baseUrl, createdAt: null, usage };
+        } catch (err) {
+          return { id: k.id, name: k.name, baseUrl: k.baseUrl, createdAt: null, error: err.message, usage: null };
+        }
+      })
+    );
+
+    const anyAlive = results.some((r) => r.usage && r.usage.quota && !r.usage.quota.error);
+    if (!anyAlive) throw new Error('direct z.ai calls all failed');
+    return { keys: results, hours, fetchedAt: new Date().toISOString() };
+  }
+
   // ---------- Main refresh ----------
   const CACHE_KEY = 'zai_last_dashboard';
 
@@ -574,6 +725,27 @@
 
   async function refresh() {
     refreshState.textContent = '刷新中…';
+
+    // 1) Frontend-direct: browser queries z.ai with decrypted tokens.
+    try {
+      const data = await fetchDashboardDirect(24);
+      refreshState.textContent = '';
+      renderDashboard(data);
+      writeCache(data);
+      lastUpdated.textContent = '更新于 ' + fmtTime(data.fetchedAt);
+      lastUpdated.removeAttribute('data-stale');
+      lastUpdated.title = '';
+      rawOutput.textContent = JSON.stringify(data, null, 2);
+      return;
+    } catch (directErr) {
+      if (directErr.code === 'AUTH' || directErr.code === 'NO_PASSWORD') {
+        refreshState.textContent = '';
+        return; // modal/banner already shown by apiFetch
+      }
+      // Otherwise fall through to backend proxy.
+    }
+
+    // 2) Backend fallback: Workers query z.ai (may hit WAF 405).
     try {
       const { ok, data } = await apiFetch('/api/dashboard?hours=24');
       refreshState.textContent = '';

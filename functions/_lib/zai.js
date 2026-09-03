@@ -56,6 +56,18 @@ export function rangeLastHours(hours = 24, now = new Date()) {
   };
 }
 
+/** Month-to-date range (1st of current month 00:00:00 → now). MCP quota
+ *  resets monthly, so tool-usage queries use this window to match it. */
+export function monthToDateRange(now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  return {
+    startTime: formatDateTime(start),
+    endTime: formatDateTime(now),
+    startMs: start.getTime(),
+    endMs: now.getTime(),
+  };
+}
+
 /**
  * Browser-like headers. z.ai fronts these endpoints with an Aliyun CDN/WAF
  * that returns 405 for parameterized requests lacking browser fingerprints
@@ -319,6 +331,7 @@ export function fetchToolUsageFor(baseUrl, token, range) {
  */
 export async function fetchAllFor(baseUrl, token, hours = 24) {
   const range = rangeLastHours(hours);
+  const monthRange = monthToDateRange(); // tool/MCP quota resets monthly
 
   const safe = (fn) =>
     fn().then(
@@ -329,7 +342,7 @@ export async function fetchAllFor(baseUrl, token, hours = 24) {
   const [quota, modelUsage, toolUsage] = await Promise.all([
     safe(() => fetchQuotaLimitFor(baseUrl, token)),
     safe(() => fetchModelUsageFor(baseUrl, token, range)),
-    safe(() => fetchToolUsageFor(baseUrl, token, range)),
+    safe(() => fetchToolUsageFor(baseUrl, token, monthRange)),
   ]);
 
   return {
