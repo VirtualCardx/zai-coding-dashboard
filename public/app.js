@@ -343,7 +343,7 @@
             <div class="table-wrap"><table><thead><tr><th>模型</th><th class="num">Token</th></tr></thead>${renderModelTable(k.usage.modelUsage)}</table></div>
           </div>
           <div class="panel">
-            <div class="panel-head"><h3>工具 / MCP</h3><span class="range-label">本月</span></div>
+            <div class="panel-head"><h3>工具 / MCP</h3><span class="range-label">近 ${data_hoursLabel(k.usage.range)}h</span></div>
             <div class="table-wrap"><table><thead><tr><th>工具</th><th class="num">调用</th></tr></thead>${renderToolTable(k.usage.toolUsage)}</table></div>
           </div>
         </div>
@@ -642,11 +642,9 @@
     });
   }
 
-  /** Query one key's three z.ai endpoints; shape matches backend fetchAllFor.
-   *  model-usage → last `hours`; tool-usage → month-to-date (monthly quota). */
+  /** Query one key's three z.ai endpoints; shape matches backend fetchAllFor. */
   async function fetchKeyUsageDirect(key, hours) {
     const range = zaiRangeLastHours(hours);
-    const monthRange = zaiRangeMonthToDate();
     const safe = (p) =>
       p.then(
         (data) => ({ ok: true, data }),
@@ -661,7 +659,7 @@
       safe(zaiCall(key.baseUrl, key.token, '/api/monitor/usage/model-usage',
         { startTime: range.startTime, endTime: range.endTime }, 'Model usage')),
       safe(zaiCall(key.baseUrl, key.token, '/api/monitor/usage/tool-usage',
-        { startTime: monthRange.startTime, endTime: monthRange.endTime }, 'Tool usage')),
+        { startTime: range.startTime, endTime: range.endTime }, 'Tool usage')),
     ]);
     return {
       range: { startTime: range.startTime, endTime: range.endTime, hours },

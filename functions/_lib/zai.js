@@ -331,7 +331,6 @@ export function fetchToolUsageFor(baseUrl, token, range) {
  */
 export async function fetchAllFor(baseUrl, token, hours = 24) {
   const range = rangeLastHours(hours);
-  const monthRange = monthToDateRange(); // tool/MCP quota resets monthly
 
   const safe = (fn) =>
     fn().then(
@@ -342,7 +341,7 @@ export async function fetchAllFor(baseUrl, token, hours = 24) {
   const [quota, modelUsage, toolUsage] = await Promise.all([
     safe(() => fetchQuotaLimitFor(baseUrl, token)),
     safe(() => fetchModelUsageFor(baseUrl, token, range)),
-    safe(() => fetchToolUsageFor(baseUrl, token, monthRange)),
+    safe(() => fetchToolUsageFor(baseUrl, token, range)),
   ]);
 
   return {

@@ -1,0 +1,1509 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// .wrangler/tmp/bundle-MfxuQq/strip-cf-connecting-ip-header.js
+function stripCfConnectingIPHeader(input, init) {
+  const request = new Request(input, init);
+  request.headers.delete("CF-Connecting-IP");
+  return request;
+}
+__name(stripCfConnectingIPHeader, "stripCfConnectingIPHeader");
+globalThis.fetch = new Proxy(globalThis.fetch, {
+  apply(target, thisArg, argArray) {
+    return Reflect.apply(target, thisArg, [
+      stripCfConnectingIPHeader.apply(null, argArray)
+    ]);
+  }
+});
+
+// .wrangler/tmp/pages-v4DmX3/functionsWorker-0.6815627366011697.mjs
+var __defProp2 = Object.defineProperty;
+var __name2 = /* @__PURE__ */ __name((target, value) => __defProp2(target, "name", { value, configurable: true }), "__name");
+function stripCfConnectingIPHeader2(input, init) {
+  const request = new Request(input, init);
+  request.headers.delete("CF-Connecting-IP");
+  return request;
+}
+__name(stripCfConnectingIPHeader2, "stripCfConnectingIPHeader");
+__name2(stripCfConnectingIPHeader2, "stripCfConnectingIPHeader");
+globalThis.fetch = new Proxy(globalThis.fetch, {
+  apply(target, thisArg, argArray) {
+    return Reflect.apply(target, thisArg, [
+      stripCfConnectingIPHeader2.apply(null, argArray)
+    ]);
+  }
+});
+var IV_LEN = 12;
+async function getKey(env) {
+  const raw = env.ENCRYPTION_KEY;
+  if (!raw) {
+    const err = new Error("ENCRYPTION_KEY is not configured.");
+    err.status = 500;
+    throw err;
+  }
+  if (!env.__cryptoKeyCache) {
+    let bytes;
+    try {
+      bytes = base64ToBytes(raw);
+    } catch {
+      const err = new Error("ENCRYPTION_KEY is not valid base64.");
+      err.status = 500;
+      throw err;
+    }
+    if (bytes.byteLength !== 32) {
+      const err = new Error(`ENCRYPTION_KEY must be 32 bytes (got ${bytes.byteLength}).`);
+      err.status = 500;
+      throw err;
+    }
+    env.__cryptoKeyCache = await crypto.subtle.importKey("raw", bytes, { name: "AES-GCM" }, false, [
+      "encrypt",
+      "decrypt"
+    ]);
+  }
+  return env.__cryptoKeyCache;
+}
+__name(getKey, "getKey");
+__name2(getKey, "getKey");
+async function encryptToken(plain, env) {
+  if (!plain)
+    throw new Error("Cannot encrypt empty token.");
+  const key = await getKey(env);
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
+  const ct = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(plain)
+  );
+  const combined = new Uint8Array(iv.byteLength + ct.byteLength);
+  combined.set(iv, 0);
+  combined.set(new Uint8Array(ct), iv.byteLength);
+  return bytesToBase64(combined);
+}
+__name(encryptToken, "encryptToken");
+__name2(encryptToken, "encryptToken");
+async function decryptToken(cipher, env) {
+  if (!cipher)
+    throw new Error("Cannot decrypt empty ciphertext.");
+  const key = await getKey(env);
+  const combined = base64ToBytes(cipher);
+  if (combined.byteLength <= IV_LEN) {
+    throw new Error("Ciphertext too short.");
+  }
+  const iv = combined.slice(0, IV_LEN);
+  const data = combined.slice(IV_LEN);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+  return new TextDecoder().decode(plain);
+}
+__name(decryptToken, "decryptToken");
+__name2(decryptToken, "decryptToken");
+function bytesToBase64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++)
+    s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+__name(bytesToBase64, "bytesToBase64");
+__name2(bytesToBase64, "bytesToBase64");
+function base64ToBytes(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++)
+    out[i] = s.charCodeAt(i);
+  return out;
+}
+__name(base64ToBytes, "base64ToBytes");
+__name2(base64ToBytes, "base64ToBytes");
+var DEFAULT_BASE_URL = "https://api.z.ai";
+function uuid() {
+  return crypto.randomUUID();
+}
+__name(uuid, "uuid");
+__name2(uuid, "uuid");
+function toPublic(row) {
+  if (!row)
+    return null;
+  return {
+    id: row.id,
+    name: row.name,
+    baseUrl: row.base_url || DEFAULT_BASE_URL,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+__name(toPublic, "toPublic");
+__name2(toPublic, "toPublic");
+async function listKeys(db) {
+  const { results } = await db.prepare("SELECT * FROM keys ORDER BY created_at ASC").all();
+  return (results || []).map(toPublic);
+}
+__name(listKeys, "listKeys");
+__name2(listKeys, "listKeys");
+async function getKey2(db, id) {
+  const row = await db.prepare("SELECT * FROM keys WHERE id = ?").bind(id).first();
+  return toPublic(row);
+}
+__name(getKey2, "getKey2");
+__name2(getKey2, "getKey");
+async function getDecryptedKey(db, id, env) {
+  const row = await db.prepare("SELECT * FROM keys WHERE id = ?").bind(id).first();
+  if (!row)
+    return null;
+  const token = await decryptToken(row.cipher, env);
+  return { ...toPublic(row), token };
+}
+__name(getDecryptedKey, "getDecryptedKey");
+__name2(getDecryptedKey, "getDecryptedKey");
+async function addKey(db, env, { name, token, baseUrl }) {
+  if (!name || !name.trim())
+    throw new Error("name is required");
+  if (!token || !token.trim())
+    throw new Error("token is required");
+  const id = uuid();
+  const now = Date.now();
+  const cipher = await encryptToken(token.trim(), env);
+  const base = baseUrl && baseUrl.trim() || null;
+  await db.prepare("INSERT INTO keys (id, name, cipher, base_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, name.trim(), cipher, base, now, now).run();
+  return { id, name: name.trim(), baseUrl: base || DEFAULT_BASE_URL, createdAt: now, updatedAt: now };
+}
+__name(addKey, "addKey");
+__name2(addKey, "addKey");
+async function updateKey(db, env, id, { name, token, baseUrl }) {
+  const existing = await db.prepare("SELECT * FROM keys WHERE id = ?").bind(id).first();
+  if (!existing)
+    return null;
+  const now = Date.now();
+  const fields = [];
+  const values = [];
+  if (name !== void 0) {
+    if (!String(name).trim())
+      throw new Error("name cannot be empty");
+    fields.push("name = ?");
+    values.push(String(name).trim());
+  }
+  if (baseUrl !== void 0) {
+    fields.push("base_url = ?");
+    values.push(String(baseUrl).trim() || null);
+  }
+  if (token !== void 0) {
+    if (!String(token).trim())
+      throw new Error("token cannot be empty");
+    const cipher = await encryptToken(String(token).trim(), env);
+    fields.push("cipher = ?");
+    values.push(cipher);
+  }
+  if (!fields.length) {
+    return toPublic(existing);
+  }
+  fields.push("updated_at = ?");
+  values.push(now);
+  values.push(id);
+  await db.prepare(`UPDATE keys SET ${fields.join(", ")} WHERE id = ?`).bind(...values).run();
+  return getKey2(db, id);
+}
+__name(updateKey, "updateKey");
+__name2(updateKey, "updateKey");
+async function deleteKey(db, id) {
+  const result = await db.prepare("DELETE FROM keys WHERE id = ?").bind(id).run();
+  return result && result.meta && result.meta.changes > 0 || false;
+}
+__name(deleteKey, "deleteKey");
+__name2(deleteKey, "deleteKey");
+var DEFAULT_BASE_URL2 = "https://api.z.ai";
+var ENDPOINTS = {
+  quotaLimit: "/api/monitor/usage/quota/limit",
+  modelUsage: "/api/monitor/usage/model-usage",
+  toolUsage: "/api/monitor/usage/tool-usage"
+};
+function resolveBaseUrl(env = {}) {
+  return env.ZAI_BASE_URL && String(env.ZAI_BASE_URL).trim() || DEFAULT_BASE_URL2;
+}
+__name(resolveBaseUrl, "resolveBaseUrl");
+__name2(resolveBaseUrl, "resolveBaseUrl");
+function formatDateTime(date) {
+  const p = /* @__PURE__ */ __name2((n) => String(n).padStart(2, "0"), "p");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+}
+__name(formatDateTime, "formatDateTime");
+__name2(formatDateTime, "formatDateTime");
+function rangeLastHours(hours = 24, now = /* @__PURE__ */ new Date()) {
+  const end = new Date(now);
+  const start = new Date(now.getTime() - hours * 3600 * 1e3);
+  return { startTime: formatDateTime(start), endTime: formatDateTime(end) };
+}
+__name(rangeLastHours, "rangeLastHours");
+__name2(rangeLastHours, "rangeLastHours");
+async function callMonitor(baseUrl, token, { path, query, label }) {
+  const url = new URL(baseUrl);
+  url.pathname = path;
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== void 0 && v !== null)
+        url.searchParams.set(k, v);
+    }
+  }
+  const res = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: token,
+      "Accept-Language": "en-US,en",
+      "Content-Type": "application/json"
+    }
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    const excerpt = text.length > 400 ? text.slice(0, 400) + "\u2026" : text;
+    const err = new Error(`[${label}] HTTP ${res.status}: ${excerpt}`);
+    err.status = res.status;
+    err.body = text;
+    throw err;
+  }
+  try {
+    const json = JSON.parse(text);
+    return json.data !== void 0 ? json.data : json;
+  } catch {
+    return { _raw: text };
+  }
+}
+__name(callMonitor, "callMonitor");
+__name2(callMonitor, "callMonitor");
+function normalizeQuotaLimits(limits = []) {
+  return (limits || []).map((item) => {
+    const type = item.type || item.limitType || "";
+    switch (type) {
+      case "TOKENS_LIMIT":
+        return {
+          type: "TOKENS_LIMIT",
+          label: "Token usage (5 Hour)",
+          percentage: item.percentage,
+          resetAt: pickReset(item),
+          raw: item
+        };
+      case "TIME_LIMIT":
+        return {
+          type: "TIME_LIMIT",
+          label: "MCP usage (1 Month)",
+          percentage: item.percentage,
+          currentValue: item.currentValue,
+          total: item.usage,
+          usageDetails: item.usageDetails,
+          resetAt: pickReset(item),
+          raw: item
+        };
+      default:
+        return { type: type || "UNKNOWN", label: type || "Unknown limit", ...item };
+    }
+  });
+}
+__name(normalizeQuotaLimits, "normalizeQuotaLimits");
+__name2(normalizeQuotaLimits, "normalizeQuotaLimits");
+function pickReset(item) {
+  const candidates = ["resetAt", "resetTime", "reset_at", "resetTimestamp", "expiresAt", "windowEnd"];
+  for (const key of candidates) {
+    if (item[key])
+      return item[key];
+  }
+  const nested = item.window || item.limit || item.period || {};
+  for (const key of candidates) {
+    if (nested[key])
+      return nested[key];
+  }
+  return null;
+}
+__name(pickReset, "pickReset");
+__name2(pickReset, "pickReset");
+function fetchQuotaLimitFor(baseUrl, token) {
+  return callMonitor(baseUrl, token, { path: ENDPOINTS.quotaLimit, label: "Quota limit" }).then(
+    (data) => ({
+      limits: normalizeQuotaLimits(
+        data && data.limits ? data.limits : Array.isArray(data) ? data : []
+      ),
+      raw: data
+    })
+  );
+}
+__name(fetchQuotaLimitFor, "fetchQuotaLimitFor");
+__name2(fetchQuotaLimitFor, "fetchQuotaLimitFor");
+function fetchModelUsageFor(baseUrl, token, startTime, endTime) {
+  return callMonitor(baseUrl, token, {
+    path: ENDPOINTS.modelUsage,
+    query: { startTime, endTime },
+    label: "Model usage"
+  });
+}
+__name(fetchModelUsageFor, "fetchModelUsageFor");
+__name2(fetchModelUsageFor, "fetchModelUsageFor");
+function fetchToolUsageFor(baseUrl, token, startTime, endTime) {
+  return callMonitor(baseUrl, token, {
+    path: ENDPOINTS.toolUsage,
+    query: { startTime, endTime },
+    label: "Tool usage"
+  });
+}
+__name(fetchToolUsageFor, "fetchToolUsageFor");
+__name2(fetchToolUsageFor, "fetchToolUsageFor");
+async function fetchAllFor(baseUrl, token, hours = 24) {
+  const { startTime, endTime } = rangeLastHours(hours);
+  const safe = /* @__PURE__ */ __name2((fn) => fn().then(
+    (data) => ({ ok: true, data }),
+    (err) => ({ ok: false, error: err.message, status: err.status || null })
+  ), "safe");
+  const [quota, modelUsage, toolUsage] = await Promise.all([
+    safe(() => fetchQuotaLimitFor(baseUrl, token)),
+    safe(() => fetchModelUsageFor(baseUrl, token, startTime, endTime)),
+    safe(() => fetchToolUsageFor(baseUrl, token, startTime, endTime))
+  ]);
+  return {
+    range: { startTime, endTime, hours },
+    quota: quota.ok ? quota.data : { error: quota.error, status: quota.status },
+    modelUsage: modelUsage.ok ? modelUsage.data : { error: modelUsage.error, status: modelUsage.status },
+    toolUsage: toolUsage.ok ? toolUsage.data : { error: toolUsage.error, status: toolUsage.status }
+  };
+}
+__name(fetchAllFor, "fetchAllFor");
+__name2(fetchAllFor, "fetchAllFor");
+function fetchQuotaLimit(env) {
+  return fetchQuotaLimitFor(resolveBaseUrl(env), env.ZAI_AUTH_TOKEN);
+}
+__name(fetchQuotaLimit, "fetchQuotaLimit");
+__name2(fetchQuotaLimit, "fetchQuotaLimit");
+function fetchModelUsage(env, startTime, endTime) {
+  return fetchModelUsageFor(resolveBaseUrl(env), env.ZAI_AUTH_TOKEN, startTime, endTime);
+}
+__name(fetchModelUsage, "fetchModelUsage");
+__name2(fetchModelUsage, "fetchModelUsage");
+function fetchToolUsage(env, startTime, endTime) {
+  return fetchToolUsageFor(resolveBaseUrl(env), env.ZAI_AUTH_TOKEN, startTime, endTime);
+}
+__name(fetchToolUsage, "fetchToolUsage");
+__name2(fetchToolUsage, "fetchToolUsage");
+async function fetchAll(env, hours = 24) {
+  const result = await fetchAllFor(resolveBaseUrl(env), env.ZAI_AUTH_TOKEN, hours);
+  result.fetchedAt = (/* @__PURE__ */ new Date()).toISOString();
+  return result;
+}
+__name(fetchAll, "fetchAll");
+__name2(fetchAll, "fetchAll");
+function requireToken(env) {
+  if (!env.ZAI_AUTH_TOKEN) {
+    return jsonResponse(
+      {
+        error: "ZAI_AUTH_TOKEN is not configured.",
+        hint: "Set it in .dev.vars (local) or via `wrangler pages secret put ZAI_AUTH_TOKEN` (prod)."
+      },
+      500
+    );
+  }
+  return null;
+}
+__name(requireToken, "requireToken");
+__name2(requireToken, "requireToken");
+function checkAccessPassword(env, request) {
+  const expected = env.ACCESS_PASSWORD;
+  if (!expected)
+    return null;
+  const provided = request.headers.get("x-access-password");
+  if (provided !== expected) {
+    return jsonResponse({ error: "Unauthorized", passwordRequired: true }, 401);
+  }
+  return null;
+}
+__name(checkAccessPassword, "checkAccessPassword");
+__name2(checkAccessPassword, "checkAccessPassword");
+function requirePassword(env, request) {
+  if (!env.ACCESS_PASSWORD) {
+    return jsonResponse(
+      {
+        error: "ACCESS_PASSWORD is not configured.",
+        hint: "Key management requires a password. Set ACCESS_PASSWORD in .dev.vars (local) or via `wrangler pages secret put ACCESS_PASSWORD` (prod)."
+      },
+      403
+    );
+  }
+  return checkAccessPassword(env, request);
+}
+__name(requirePassword, "requirePassword");
+__name2(requirePassword, "requirePassword");
+function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...headers
+    }
+  });
+}
+__name(jsonResponse, "jsonResponse");
+__name2(jsonResponse, "jsonResponse");
+async function onRequestGet(context) {
+  const { env, request, params } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  const hours = clampHours(new URL(request.url).searchParams.get("hours"));
+  try {
+    const key = await getDecryptedKey(env.DB, params.id, env);
+    if (!key)
+      return jsonResponse({ error: "Key not found." }, 404);
+    const usage = await fetchAllFor(key.baseUrl, key.token, hours);
+    return jsonResponse({
+      id: key.id,
+      name: key.name,
+      baseUrl: key.baseUrl,
+      usage,
+      fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  } catch (err) {
+    return jsonResponse({ error: err.message, status: err.status || 500 }, 500);
+  }
+}
+__name(onRequestGet, "onRequestGet");
+__name2(onRequestGet, "onRequestGet");
+function clampHours(v) {
+  const n = parseInt(v || "24", 10) || 24;
+  return Math.min(Math.max(n, 1), 24 * 30);
+}
+__name(clampHours, "clampHours");
+__name2(clampHours, "clampHours");
+async function onRequestPatch(context) {
+  const { env, request, params } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+  try {
+    const updated = await updateKey(env.DB, env, params.id, {
+      name: body.name,
+      token: body.token,
+      baseUrl: body.baseUrl
+    });
+    if (!updated)
+      return jsonResponse({ error: "Key not found." }, 404);
+    return jsonResponse({ key: updated });
+  } catch (err) {
+    const status = /cannot be empty/.test(err.message) ? 400 : 500;
+    return jsonResponse({ error: err.message }, status);
+  }
+}
+__name(onRequestPatch, "onRequestPatch");
+__name2(onRequestPatch, "onRequestPatch");
+async function onRequestDelete(context) {
+  const { env, request, params } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  try {
+    const removed = await deleteKey(env.DB, params.id);
+    if (!removed)
+      return jsonResponse({ error: "Key not found." }, 404);
+    return jsonResponse({ deleted: true, id: params.id });
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 500);
+  }
+}
+__name(onRequestDelete, "onRequestDelete");
+__name2(onRequestDelete, "onRequestDelete");
+async function onRequestGet2(context) {
+  const { env, request, params } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  const key = await getKey2(env.DB, params.id);
+  if (!key)
+    return jsonResponse({ error: "Key not found." }, 404);
+  return jsonResponse({ key });
+}
+__name(onRequestGet2, "onRequestGet2");
+__name2(onRequestGet2, "onRequestGet");
+async function onRequestGet3(context) {
+  const { env, request } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  const hours = clampHours2(new URL(request.url).searchParams.get("hours"));
+  try {
+    const keys = await listKeys(env.DB);
+    const results = await Promise.all(
+      keys.map(async (k) => {
+        try {
+          const full = await getDecryptedKey(env.DB, k.id, env);
+          if (!full)
+            return { ...k, error: "Key not found", usage: null };
+          const usage = await fetchAllFor(full.baseUrl, full.token, hours);
+          return { id: k.id, name: k.name, baseUrl: k.baseUrl, createdAt: k.createdAt, usage };
+        } catch (err) {
+          return { id: k.id, name: k.name, baseUrl: k.baseUrl, createdAt: k.createdAt, error: err.message, usage: null };
+        }
+      })
+    );
+    return jsonResponse({ keys: results, hours, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() });
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 500);
+  }
+}
+__name(onRequestGet3, "onRequestGet3");
+__name2(onRequestGet3, "onRequestGet");
+function clampHours2(v) {
+  const n = parseInt(v || "24", 10) || 24;
+  return Math.min(Math.max(n, 1), 24 * 30);
+}
+__name(clampHours2, "clampHours2");
+__name2(clampHours2, "clampHours");
+async function onRequestGet4(context) {
+  const { env, request } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  try {
+    const keys = await listKeys(env.DB);
+    return jsonResponse({ keys });
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 500);
+  }
+}
+__name(onRequestGet4, "onRequestGet4");
+__name2(onRequestGet4, "onRequestGet");
+async function onRequestPost(context) {
+  const { env, request } = context;
+  const fail = requirePassword(env, request);
+  if (fail)
+    return fail;
+  if (!env.DB)
+    return jsonResponse({ error: "D1 binding `DB` is not configured." }, 500);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+  try {
+    const created = await addKey(env.DB, env, {
+      name: body.name,
+      token: body.token,
+      baseUrl: body.baseUrl
+    });
+    return jsonResponse({ key: created }, 201);
+  } catch (err) {
+    const status = /required|cannot be empty/.test(err.message) ? 400 : 500;
+    return jsonResponse({ error: err.message }, status);
+  }
+}
+__name(onRequestPost, "onRequestPost");
+__name2(onRequestPost, "onRequestPost");
+async function onRequestGet5(context) {
+  const { env, request } = context;
+  const authFail = checkAccessPassword(env, request);
+  if (authFail)
+    return authFail;
+  const noToken = requireToken(env);
+  if (noToken)
+    return noToken;
+  const url = new URL(request.url);
+  const lite = url.searchParams.get("lite") === "1";
+  const hours = Math.min(Math.max(parseInt(url.searchParams.get("hours") || "24", 10) || 24, 1), 24 * 30);
+  try {
+    if (lite) {
+      const data = await fetchQuotaLimit(env);
+      return jsonResponse({ quota: data, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() });
+    }
+    return jsonResponse(await fetchAll(env, hours));
+  } catch (err) {
+    return jsonResponse({ error: err.message, status: err.status || 500 }, 500);
+  }
+}
+__name(onRequestGet5, "onRequestGet5");
+__name2(onRequestGet5, "onRequestGet");
+async function onRequestGet6(context) {
+  const { env, request } = context;
+  const authFail = checkAccessPassword(env, request);
+  if (authFail)
+    return authFail;
+  const noToken = requireToken(env);
+  if (noToken)
+    return noToken;
+  const url = new URL(request.url);
+  const type = (url.searchParams.get("type") || "model").toLowerCase();
+  const hours = Math.min(Math.max(parseInt(url.searchParams.get("hours") || "24", 10) || 24, 1), 24 * 30);
+  const { startTime, endTime } = rangeLastHours(hours);
+  try {
+    const data = type === "tool" ? await fetchToolUsage(env, startTime, endTime) : await fetchModelUsage(env, startTime, endTime);
+    return jsonResponse({ type, range: { startTime, endTime, hours }, data, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() });
+  } catch (err) {
+    return jsonResponse({ error: err.message, status: err.status || 500 }, 500);
+  }
+}
+__name(onRequestGet6, "onRequestGet6");
+__name2(onRequestGet6, "onRequestGet");
+var routes = [
+  {
+    routePath: "/api/keys/:id/quota",
+    mountPath: "/api/keys/:id",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet]
+  },
+  {
+    routePath: "/api/keys/:id",
+    mountPath: "/api/keys",
+    method: "DELETE",
+    middlewares: [],
+    modules: [onRequestDelete]
+  },
+  {
+    routePath: "/api/keys/:id",
+    mountPath: "/api/keys",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet2]
+  },
+  {
+    routePath: "/api/keys/:id",
+    mountPath: "/api/keys",
+    method: "PATCH",
+    middlewares: [],
+    modules: [onRequestPatch]
+  },
+  {
+    routePath: "/api/dashboard",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet3]
+  },
+  {
+    routePath: "/api/keys",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet4]
+  },
+  {
+    routePath: "/api/keys",
+    mountPath: "/api",
+    method: "POST",
+    middlewares: [],
+    modules: [onRequestPost]
+  },
+  {
+    routePath: "/api/quota",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet5]
+  },
+  {
+    routePath: "/api/usage",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet6]
+  }
+];
+function lexer(str) {
+  var tokens = [];
+  var i = 0;
+  while (i < str.length) {
+    var char = str[i];
+    if (char === "*" || char === "+" || char === "?") {
+      tokens.push({ type: "MODIFIER", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === "\\") {
+      tokens.push({ type: "ESCAPED_CHAR", index: i++, value: str[i++] });
+      continue;
+    }
+    if (char === "{") {
+      tokens.push({ type: "OPEN", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === "}") {
+      tokens.push({ type: "CLOSE", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === ":") {
+      var name = "";
+      var j = i + 1;
+      while (j < str.length) {
+        var code = str.charCodeAt(j);
+        if (
+          // `0-9`
+          code >= 48 && code <= 57 || // `A-Z`
+          code >= 65 && code <= 90 || // `a-z`
+          code >= 97 && code <= 122 || // `_`
+          code === 95
+        ) {
+          name += str[j++];
+          continue;
+        }
+        break;
+      }
+      if (!name)
+        throw new TypeError("Missing parameter name at ".concat(i));
+      tokens.push({ type: "NAME", index: i, value: name });
+      i = j;
+      continue;
+    }
+    if (char === "(") {
+      var count = 1;
+      var pattern = "";
+      var j = i + 1;
+      if (str[j] === "?") {
+        throw new TypeError('Pattern cannot start with "?" at '.concat(j));
+      }
+      while (j < str.length) {
+        if (str[j] === "\\") {
+          pattern += str[j++] + str[j++];
+          continue;
+        }
+        if (str[j] === ")") {
+          count--;
+          if (count === 0) {
+            j++;
+            break;
+          }
+        } else if (str[j] === "(") {
+          count++;
+          if (str[j + 1] !== "?") {
+            throw new TypeError("Capturing groups are not allowed at ".concat(j));
+          }
+        }
+        pattern += str[j++];
+      }
+      if (count)
+        throw new TypeError("Unbalanced pattern at ".concat(i));
+      if (!pattern)
+        throw new TypeError("Missing pattern at ".concat(i));
+      tokens.push({ type: "PATTERN", index: i, value: pattern });
+      i = j;
+      continue;
+    }
+    tokens.push({ type: "CHAR", index: i, value: str[i++] });
+  }
+  tokens.push({ type: "END", index: i, value: "" });
+  return tokens;
+}
+__name(lexer, "lexer");
+__name2(lexer, "lexer");
+function parse(str, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var tokens = lexer(str);
+  var _a = options.prefixes, prefixes = _a === void 0 ? "./" : _a, _b = options.delimiter, delimiter = _b === void 0 ? "/#?" : _b;
+  var result = [];
+  var key = 0;
+  var i = 0;
+  var path = "";
+  var tryConsume = /* @__PURE__ */ __name2(function(type) {
+    if (i < tokens.length && tokens[i].type === type)
+      return tokens[i++].value;
+  }, "tryConsume");
+  var mustConsume = /* @__PURE__ */ __name2(function(type) {
+    var value2 = tryConsume(type);
+    if (value2 !== void 0)
+      return value2;
+    var _a2 = tokens[i], nextType = _a2.type, index = _a2.index;
+    throw new TypeError("Unexpected ".concat(nextType, " at ").concat(index, ", expected ").concat(type));
+  }, "mustConsume");
+  var consumeText = /* @__PURE__ */ __name2(function() {
+    var result2 = "";
+    var value2;
+    while (value2 = tryConsume("CHAR") || tryConsume("ESCAPED_CHAR")) {
+      result2 += value2;
+    }
+    return result2;
+  }, "consumeText");
+  var isSafe = /* @__PURE__ */ __name2(function(value2) {
+    for (var _i = 0, delimiter_1 = delimiter; _i < delimiter_1.length; _i++) {
+      var char2 = delimiter_1[_i];
+      if (value2.indexOf(char2) > -1)
+        return true;
+    }
+    return false;
+  }, "isSafe");
+  var safePattern = /* @__PURE__ */ __name2(function(prefix2) {
+    var prev = result[result.length - 1];
+    var prevText = prefix2 || (prev && typeof prev === "string" ? prev : "");
+    if (prev && !prevText) {
+      throw new TypeError('Must have text between two parameters, missing text after "'.concat(prev.name, '"'));
+    }
+    if (!prevText || isSafe(prevText))
+      return "[^".concat(escapeString(delimiter), "]+?");
+    return "(?:(?!".concat(escapeString(prevText), ")[^").concat(escapeString(delimiter), "])+?");
+  }, "safePattern");
+  while (i < tokens.length) {
+    var char = tryConsume("CHAR");
+    var name = tryConsume("NAME");
+    var pattern = tryConsume("PATTERN");
+    if (name || pattern) {
+      var prefix = char || "";
+      if (prefixes.indexOf(prefix) === -1) {
+        path += prefix;
+        prefix = "";
+      }
+      if (path) {
+        result.push(path);
+        path = "";
+      }
+      result.push({
+        name: name || key++,
+        prefix,
+        suffix: "",
+        pattern: pattern || safePattern(prefix),
+        modifier: tryConsume("MODIFIER") || ""
+      });
+      continue;
+    }
+    var value = char || tryConsume("ESCAPED_CHAR");
+    if (value) {
+      path += value;
+      continue;
+    }
+    if (path) {
+      result.push(path);
+      path = "";
+    }
+    var open = tryConsume("OPEN");
+    if (open) {
+      var prefix = consumeText();
+      var name_1 = tryConsume("NAME") || "";
+      var pattern_1 = tryConsume("PATTERN") || "";
+      var suffix = consumeText();
+      mustConsume("CLOSE");
+      result.push({
+        name: name_1 || (pattern_1 ? key++ : ""),
+        pattern: name_1 && !pattern_1 ? safePattern(prefix) : pattern_1,
+        prefix,
+        suffix,
+        modifier: tryConsume("MODIFIER") || ""
+      });
+      continue;
+    }
+    mustConsume("END");
+  }
+  return result;
+}
+__name(parse, "parse");
+__name2(parse, "parse");
+function match(str, options) {
+  var keys = [];
+  var re = pathToRegexp(str, keys, options);
+  return regexpToFunction(re, keys, options);
+}
+__name(match, "match");
+__name2(match, "match");
+function regexpToFunction(re, keys, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var _a = options.decode, decode = _a === void 0 ? function(x) {
+    return x;
+  } : _a;
+  return function(pathname) {
+    var m = re.exec(pathname);
+    if (!m)
+      return false;
+    var path = m[0], index = m.index;
+    var params = /* @__PURE__ */ Object.create(null);
+    var _loop_1 = /* @__PURE__ */ __name2(function(i2) {
+      if (m[i2] === void 0)
+        return "continue";
+      var key = keys[i2 - 1];
+      if (key.modifier === "*" || key.modifier === "+") {
+        params[key.name] = m[i2].split(key.prefix + key.suffix).map(function(value) {
+          return decode(value, key);
+        });
+      } else {
+        params[key.name] = decode(m[i2], key);
+      }
+    }, "_loop_1");
+    for (var i = 1; i < m.length; i++) {
+      _loop_1(i);
+    }
+    return { path, index, params };
+  };
+}
+__name(regexpToFunction, "regexpToFunction");
+__name2(regexpToFunction, "regexpToFunction");
+function escapeString(str) {
+  return str.replace(/([.+*?=^!:${}()[\]|/\\])/g, "\\$1");
+}
+__name(escapeString, "escapeString");
+__name2(escapeString, "escapeString");
+function flags(options) {
+  return options && options.sensitive ? "" : "i";
+}
+__name(flags, "flags");
+__name2(flags, "flags");
+function regexpToRegexp(path, keys) {
+  if (!keys)
+    return path;
+  var groupsRegex = /\((?:\?<(.*?)>)?(?!\?)/g;
+  var index = 0;
+  var execResult = groupsRegex.exec(path.source);
+  while (execResult) {
+    keys.push({
+      // Use parenthesized substring match if available, index otherwise
+      name: execResult[1] || index++,
+      prefix: "",
+      suffix: "",
+      modifier: "",
+      pattern: ""
+    });
+    execResult = groupsRegex.exec(path.source);
+  }
+  return path;
+}
+__name(regexpToRegexp, "regexpToRegexp");
+__name2(regexpToRegexp, "regexpToRegexp");
+function arrayToRegexp(paths, keys, options) {
+  var parts = paths.map(function(path) {
+    return pathToRegexp(path, keys, options).source;
+  });
+  return new RegExp("(?:".concat(parts.join("|"), ")"), flags(options));
+}
+__name(arrayToRegexp, "arrayToRegexp");
+__name2(arrayToRegexp, "arrayToRegexp");
+function stringToRegexp(path, keys, options) {
+  return tokensToRegexp(parse(path, options), keys, options);
+}
+__name(stringToRegexp, "stringToRegexp");
+__name2(stringToRegexp, "stringToRegexp");
+function tokensToRegexp(tokens, keys, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var _a = options.strict, strict = _a === void 0 ? false : _a, _b = options.start, start = _b === void 0 ? true : _b, _c = options.end, end = _c === void 0 ? true : _c, _d = options.encode, encode = _d === void 0 ? function(x) {
+    return x;
+  } : _d, _e = options.delimiter, delimiter = _e === void 0 ? "/#?" : _e, _f = options.endsWith, endsWith = _f === void 0 ? "" : _f;
+  var endsWithRe = "[".concat(escapeString(endsWith), "]|$");
+  var delimiterRe = "[".concat(escapeString(delimiter), "]");
+  var route = start ? "^" : "";
+  for (var _i = 0, tokens_1 = tokens; _i < tokens_1.length; _i++) {
+    var token = tokens_1[_i];
+    if (typeof token === "string") {
+      route += escapeString(encode(token));
+    } else {
+      var prefix = escapeString(encode(token.prefix));
+      var suffix = escapeString(encode(token.suffix));
+      if (token.pattern) {
+        if (keys)
+          keys.push(token);
+        if (prefix || suffix) {
+          if (token.modifier === "+" || token.modifier === "*") {
+            var mod = token.modifier === "*" ? "?" : "";
+            route += "(?:".concat(prefix, "((?:").concat(token.pattern, ")(?:").concat(suffix).concat(prefix, "(?:").concat(token.pattern, "))*)").concat(suffix, ")").concat(mod);
+          } else {
+            route += "(?:".concat(prefix, "(").concat(token.pattern, ")").concat(suffix, ")").concat(token.modifier);
+          }
+        } else {
+          if (token.modifier === "+" || token.modifier === "*") {
+            throw new TypeError('Can not repeat "'.concat(token.name, '" without a prefix and suffix'));
+          }
+          route += "(".concat(token.pattern, ")").concat(token.modifier);
+        }
+      } else {
+        route += "(?:".concat(prefix).concat(suffix, ")").concat(token.modifier);
+      }
+    }
+  }
+  if (end) {
+    if (!strict)
+      route += "".concat(delimiterRe, "?");
+    route += !options.endsWith ? "$" : "(?=".concat(endsWithRe, ")");
+  } else {
+    var endToken = tokens[tokens.length - 1];
+    var isEndDelimited = typeof endToken === "string" ? delimiterRe.indexOf(endToken[endToken.length - 1]) > -1 : endToken === void 0;
+    if (!strict) {
+      route += "(?:".concat(delimiterRe, "(?=").concat(endsWithRe, "))?");
+    }
+    if (!isEndDelimited) {
+      route += "(?=".concat(delimiterRe, "|").concat(endsWithRe, ")");
+    }
+  }
+  return new RegExp(route, flags(options));
+}
+__name(tokensToRegexp, "tokensToRegexp");
+__name2(tokensToRegexp, "tokensToRegexp");
+function pathToRegexp(path, keys, options) {
+  if (path instanceof RegExp)
+    return regexpToRegexp(path, keys);
+  if (Array.isArray(path))
+    return arrayToRegexp(path, keys, options);
+  return stringToRegexp(path, keys, options);
+}
+__name(pathToRegexp, "pathToRegexp");
+__name2(pathToRegexp, "pathToRegexp");
+var escapeRegex = /[.+?^${}()|[\]\\]/g;
+function* executeRequest(request) {
+  const requestPath = new URL(request.url).pathname;
+  for (const route of [...routes].reverse()) {
+    if (route.method && route.method !== request.method) {
+      continue;
+    }
+    const routeMatcher = match(route.routePath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const mountMatcher = match(route.mountPath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const matchResult = routeMatcher(requestPath);
+    const mountMatchResult = mountMatcher(requestPath);
+    if (matchResult && mountMatchResult) {
+      for (const handler of route.middlewares.flat()) {
+        yield {
+          handler,
+          params: matchResult.params,
+          path: mountMatchResult.path
+        };
+      }
+    }
+  }
+  for (const route of routes) {
+    if (route.method && route.method !== request.method) {
+      continue;
+    }
+    const routeMatcher = match(route.routePath.replace(escapeRegex, "\\$&"), {
+      end: true
+    });
+    const mountMatcher = match(route.mountPath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const matchResult = routeMatcher(requestPath);
+    const mountMatchResult = mountMatcher(requestPath);
+    if (matchResult && mountMatchResult && route.modules.length) {
+      for (const handler of route.modules.flat()) {
+        yield {
+          handler,
+          params: matchResult.params,
+          path: matchResult.path
+        };
+      }
+      break;
+    }
+  }
+}
+__name(executeRequest, "executeRequest");
+__name2(executeRequest, "executeRequest");
+var pages_template_worker_default = {
+  async fetch(originalRequest, env, workerContext) {
+    let request = originalRequest;
+    const handlerIterator = executeRequest(request);
+    let data = {};
+    let isFailOpen = false;
+    const next = /* @__PURE__ */ __name2(async (input, init) => {
+      if (input !== void 0) {
+        let url = input;
+        if (typeof input === "string") {
+          url = new URL(input, request.url).toString();
+        }
+        request = new Request(url, init);
+      }
+      const result = handlerIterator.next();
+      if (result.done === false) {
+        const { handler, params, path } = result.value;
+        const context = {
+          request: new Request(request.clone()),
+          functionPath: path,
+          next,
+          params,
+          get data() {
+            return data;
+          },
+          set data(value) {
+            if (typeof value !== "object" || value === null) {
+              throw new Error("context.data must be an object");
+            }
+            data = value;
+          },
+          env,
+          waitUntil: workerContext.waitUntil.bind(workerContext),
+          passThroughOnException: () => {
+            isFailOpen = true;
+          }
+        };
+        const response = await handler(context);
+        if (!(response instanceof Response)) {
+          throw new Error("Your Pages function should return a Response");
+        }
+        return cloneResponse(response);
+      } else if ("ASSETS") {
+        const response = await env["ASSETS"].fetch(request);
+        return cloneResponse(response);
+      } else {
+        const response = await fetch(request);
+        return cloneResponse(response);
+      }
+    }, "next");
+    try {
+      return await next();
+    } catch (error) {
+      if (isFailOpen) {
+        const response = await env["ASSETS"].fetch(request);
+        return cloneResponse(response);
+      }
+      throw error;
+    }
+  }
+};
+var cloneResponse = /* @__PURE__ */ __name2((response) => (
+  // https://fetch.spec.whatwg.org/#null-body-status
+  new Response(
+    [101, 204, 205, 304].includes(response.status) ? null : response.body,
+    response
+  )
+), "cloneResponse");
+var drainBody = /* @__PURE__ */ __name2(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } finally {
+    try {
+      if (request.body !== null && !request.bodyUsed) {
+        const reader = request.body.getReader();
+        while (!(await reader.read()).done) {
+        }
+      }
+    } catch (e) {
+      console.error("Failed to drain the unused request body.", e);
+    }
+  }
+}, "drainBody");
+var middleware_ensure_req_body_drained_default = drainBody;
+function reduceError(e) {
+  return {
+    name: e?.name,
+    message: e?.message ?? String(e),
+    stack: e?.stack,
+    cause: e?.cause === void 0 ? void 0 : reduceError(e.cause)
+  };
+}
+__name(reduceError, "reduceError");
+__name2(reduceError, "reduceError");
+var jsonError = /* @__PURE__ */ __name2(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } catch (e) {
+    const error = reduceError(e);
+    return Response.json(error, {
+      status: 500,
+      headers: { "MF-Experimental-Error-Stack": "true" }
+    });
+  }
+}, "jsonError");
+var middleware_miniflare3_json_error_default = jsonError;
+var __INTERNAL_WRANGLER_MIDDLEWARE__ = [
+  middleware_ensure_req_body_drained_default,
+  middleware_miniflare3_json_error_default
+];
+var middleware_insertion_facade_default = pages_template_worker_default;
+var __facade_middleware__ = [];
+function __facade_register__(...args) {
+  __facade_middleware__.push(...args.flat());
+}
+__name(__facade_register__, "__facade_register__");
+__name2(__facade_register__, "__facade_register__");
+function __facade_invokeChain__(request, env, ctx, dispatch, middlewareChain) {
+  const [head, ...tail] = middlewareChain;
+  const middlewareCtx = {
+    dispatch,
+    next(newRequest, newEnv) {
+      return __facade_invokeChain__(newRequest, newEnv, ctx, dispatch, tail);
+    }
+  };
+  return head(request, env, ctx, middlewareCtx);
+}
+__name(__facade_invokeChain__, "__facade_invokeChain__");
+__name2(__facade_invokeChain__, "__facade_invokeChain__");
+function __facade_invoke__(request, env, ctx, dispatch, finalMiddleware) {
+  return __facade_invokeChain__(request, env, ctx, dispatch, [
+    ...__facade_middleware__,
+    finalMiddleware
+  ]);
+}
+__name(__facade_invoke__, "__facade_invoke__");
+__name2(__facade_invoke__, "__facade_invoke__");
+var __Facade_ScheduledController__ = /* @__PURE__ */ __name(class {
+  constructor(scheduledTime, cron, noRetry) {
+    this.scheduledTime = scheduledTime;
+    this.cron = cron;
+    this.#noRetry = noRetry;
+  }
+  #noRetry;
+  noRetry() {
+    if (!(this instanceof __Facade_ScheduledController__)) {
+      throw new TypeError("Illegal invocation");
+    }
+    this.#noRetry();
+  }
+}, "__Facade_ScheduledController__");
+__name2(__Facade_ScheduledController__, "__Facade_ScheduledController__");
+function wrapExportedHandler(worker) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__ === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__.length === 0) {
+    return worker;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__) {
+    __facade_register__(middleware);
+  }
+  const fetchDispatcher = /* @__PURE__ */ __name2(function(request, env, ctx) {
+    if (worker.fetch === void 0) {
+      throw new Error("Handler does not export a fetch() function.");
+    }
+    return worker.fetch(request, env, ctx);
+  }, "fetchDispatcher");
+  return {
+    ...worker,
+    fetch(request, env, ctx) {
+      const dispatcher = /* @__PURE__ */ __name2(function(type, init) {
+        if (type === "scheduled" && worker.scheduled !== void 0) {
+          const controller = new __Facade_ScheduledController__(
+            Date.now(),
+            init.cron ?? "",
+            () => {
+            }
+          );
+          return worker.scheduled(controller, env, ctx);
+        }
+      }, "dispatcher");
+      return __facade_invoke__(request, env, ctx, dispatcher, fetchDispatcher);
+    }
+  };
+}
+__name(wrapExportedHandler, "wrapExportedHandler");
+__name2(wrapExportedHandler, "wrapExportedHandler");
+function wrapWorkerEntrypoint(klass) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__ === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__.length === 0) {
+    return klass;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__) {
+    __facade_register__(middleware);
+  }
+  return class extends klass {
+    #fetchDispatcher = (request, env, ctx) => {
+      this.env = env;
+      this.ctx = ctx;
+      if (super.fetch === void 0) {
+        throw new Error("Entrypoint class does not define a fetch() function.");
+      }
+      return super.fetch(request);
+    };
+    #dispatcher = (type, init) => {
+      if (type === "scheduled" && super.scheduled !== void 0) {
+        const controller = new __Facade_ScheduledController__(
+          Date.now(),
+          init.cron ?? "",
+          () => {
+          }
+        );
+        return super.scheduled(controller);
+      }
+    };
+    fetch(request) {
+      return __facade_invoke__(
+        request,
+        this.env,
+        this.ctx,
+        this.#dispatcher,
+        this.#fetchDispatcher
+      );
+    }
+  };
+}
+__name(wrapWorkerEntrypoint, "wrapWorkerEntrypoint");
+__name2(wrapWorkerEntrypoint, "wrapWorkerEntrypoint");
+var WRAPPED_ENTRY;
+if (typeof middleware_insertion_facade_default === "object") {
+  WRAPPED_ENTRY = wrapExportedHandler(middleware_insertion_facade_default);
+} else if (typeof middleware_insertion_facade_default === "function") {
+  WRAPPED_ENTRY = wrapWorkerEntrypoint(middleware_insertion_facade_default);
+}
+var middleware_loader_entry_default = WRAPPED_ENTRY;
+
+// node_modules/wrangler/templates/middleware/middleware-ensure-req-body-drained.ts
+var drainBody2 = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } finally {
+    try {
+      if (request.body !== null && !request.bodyUsed) {
+        const reader = request.body.getReader();
+        while (!(await reader.read()).done) {
+        }
+      }
+    } catch (e) {
+      console.error("Failed to drain the unused request body.", e);
+    }
+  }
+}, "drainBody");
+var middleware_ensure_req_body_drained_default2 = drainBody2;
+
+// node_modules/wrangler/templates/middleware/middleware-miniflare3-json-error.ts
+function reduceError2(e) {
+  return {
+    name: e?.name,
+    message: e?.message ?? String(e),
+    stack: e?.stack,
+    cause: e?.cause === void 0 ? void 0 : reduceError2(e.cause)
+  };
+}
+__name(reduceError2, "reduceError");
+var jsonError2 = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } catch (e) {
+    const error = reduceError2(e);
+    return Response.json(error, {
+      status: 500,
+      headers: { "MF-Experimental-Error-Stack": "true" }
+    });
+  }
+}, "jsonError");
+var middleware_miniflare3_json_error_default2 = jsonError2;
+
+// .wrangler/tmp/bundle-MfxuQq/middleware-insertion-facade.js
+var __INTERNAL_WRANGLER_MIDDLEWARE__2 = [
+  middleware_ensure_req_body_drained_default2,
+  middleware_miniflare3_json_error_default2
+];
+var middleware_insertion_facade_default2 = middleware_loader_entry_default;
+
+// node_modules/wrangler/templates/middleware/common.ts
+var __facade_middleware__2 = [];
+function __facade_register__2(...args) {
+  __facade_middleware__2.push(...args.flat());
+}
+__name(__facade_register__2, "__facade_register__");
+function __facade_invokeChain__2(request, env, ctx, dispatch, middlewareChain) {
+  const [head, ...tail] = middlewareChain;
+  const middlewareCtx = {
+    dispatch,
+    next(newRequest, newEnv) {
+      return __facade_invokeChain__2(newRequest, newEnv, ctx, dispatch, tail);
+    }
+  };
+  return head(request, env, ctx, middlewareCtx);
+}
+__name(__facade_invokeChain__2, "__facade_invokeChain__");
+function __facade_invoke__2(request, env, ctx, dispatch, finalMiddleware) {
+  return __facade_invokeChain__2(request, env, ctx, dispatch, [
+    ...__facade_middleware__2,
+    finalMiddleware
+  ]);
+}
+__name(__facade_invoke__2, "__facade_invoke__");
+
+// .wrangler/tmp/bundle-MfxuQq/middleware-loader.entry.ts
+var __Facade_ScheduledController__2 = class {
+  constructor(scheduledTime, cron, noRetry) {
+    this.scheduledTime = scheduledTime;
+    this.cron = cron;
+    this.#noRetry = noRetry;
+  }
+  #noRetry;
+  noRetry() {
+    if (!(this instanceof __Facade_ScheduledController__2)) {
+      throw new TypeError("Illegal invocation");
+    }
+    this.#noRetry();
+  }
+};
+__name(__Facade_ScheduledController__2, "__Facade_ScheduledController__");
+function wrapExportedHandler2(worker) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__2 === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__2.length === 0) {
+    return worker;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__2) {
+    __facade_register__2(middleware);
+  }
+  const fetchDispatcher = /* @__PURE__ */ __name(function(request, env, ctx) {
+    if (worker.fetch === void 0) {
+      throw new Error("Handler does not export a fetch() function.");
+    }
+    return worker.fetch(request, env, ctx);
+  }, "fetchDispatcher");
+  return {
+    ...worker,
+    fetch(request, env, ctx) {
+      const dispatcher = /* @__PURE__ */ __name(function(type, init) {
+        if (type === "scheduled" && worker.scheduled !== void 0) {
+          const controller = new __Facade_ScheduledController__2(
+            Date.now(),
+            init.cron ?? "",
+            () => {
+            }
+          );
+          return worker.scheduled(controller, env, ctx);
+        }
+      }, "dispatcher");
+      return __facade_invoke__2(request, env, ctx, dispatcher, fetchDispatcher);
+    }
+  };
+}
+__name(wrapExportedHandler2, "wrapExportedHandler");
+function wrapWorkerEntrypoint2(klass) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__2 === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__2.length === 0) {
+    return klass;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__2) {
+    __facade_register__2(middleware);
+  }
+  return class extends klass {
+    #fetchDispatcher = (request, env, ctx) => {
+      this.env = env;
+      this.ctx = ctx;
+      if (super.fetch === void 0) {
+        throw new Error("Entrypoint class does not define a fetch() function.");
+      }
+      return super.fetch(request);
+    };
+    #dispatcher = (type, init) => {
+      if (type === "scheduled" && super.scheduled !== void 0) {
+        const controller = new __Facade_ScheduledController__2(
+          Date.now(),
+          init.cron ?? "",
+          () => {
+          }
+        );
+        return super.scheduled(controller);
+      }
+    };
+    fetch(request) {
+      return __facade_invoke__2(
+        request,
+        this.env,
+        this.ctx,
+        this.#dispatcher,
+        this.#fetchDispatcher
+      );
+    }
+  };
+}
+__name(wrapWorkerEntrypoint2, "wrapWorkerEntrypoint");
+var WRAPPED_ENTRY2;
+if (typeof middleware_insertion_facade_default2 === "object") {
+  WRAPPED_ENTRY2 = wrapExportedHandler2(middleware_insertion_facade_default2);
+} else if (typeof middleware_insertion_facade_default2 === "function") {
+  WRAPPED_ENTRY2 = wrapWorkerEntrypoint2(middleware_insertion_facade_default2);
+}
+var middleware_loader_entry_default2 = WRAPPED_ENTRY2;
+export {
+  __INTERNAL_WRANGLER_MIDDLEWARE__2 as __INTERNAL_WRANGLER_MIDDLEWARE__,
+  middleware_loader_entry_default2 as default
+};
+//# sourceMappingURL=functionsWorker-0.6815627366011697.js.map

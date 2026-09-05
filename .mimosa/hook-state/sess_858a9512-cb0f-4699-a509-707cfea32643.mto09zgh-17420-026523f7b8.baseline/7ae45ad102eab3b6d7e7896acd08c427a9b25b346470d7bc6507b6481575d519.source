@@ -1,0 +1,16 @@
+{
+  "name": "zai-coding-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Monitor your z.ai Coding Plan usage, quota and reset time. Built for Cloudflare Pages.",
+  "scripts": {
+    "dev": "wrangler pages dev public --compatibility-date=2024-11-01",
+    "deploy": "wrangler pages deploy public",
+    "migrate:local": "wrangler d1 execute zai-dashboard --local --file=schema.sql",
+    "migrate:remote": "wrangler d1 execute zai-dashboard --remote --file=schema.sql",
+    "genkey": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\""
+  },
+  "devDependencies": {
+    "wrangler": "^3.90.0"
+  }
+}
